@@ -14,6 +14,7 @@ export default function Settings() {
         ignored: storage.ignored ?? true,
         removeReplies: storage.removeReplies ?? true,
         convertReplies: storage.convertReplies ?? false,
+        showAttachments: storage.showAttachments ?? false,
     });
 
     const update = (changes) => {
@@ -51,6 +52,12 @@ export default function Settings() {
                         update(v ? { convertReplies: true, removeReplies: false } : { convertReplies: false })
                     }
                     note="Replies to blocked or ignored users are not hidden. They are shown as normal messages without the reply header."
+                />
+                <Forms.FormSwitchRow
+                    label="Show messages with attachments"
+                    value={state.showAttachments}
+                    onValueChange={(v) => update({ showAttachments: v })}
+                    note="Messages from blocked/ignored users are not hidden if they contain an image or video from Discord."
                 />
             </View>
         </ScrollView>

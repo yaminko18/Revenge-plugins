@@ -47,6 +47,37 @@ function constructMessage(message, channel) {
     return msg;
 }
 
+// ---------- Attachment detection ----------
+
+const DISCORD_HOST_RE = /^https?:\/\/(cdn\.discordapp\.com|media\.discordapp\.net|images-ext-\d+\.discordapp\.net)\//i;
+const MEDIA_EXT_RE = /\.(png|jpe?g|gif|webp|avif|bmp|mp4|mov|webm|mkv|m4v)(\?|$)/i;
+
+const isDiscordMedia = (att) => {
+    if (!att) return false;
+    const url = att.url ?? att.proxy_url ?? att.proxyURL ?? "";
+    if (!DISCORD_HOST_RE.test(url)) return false;
+
+    const type = att.content_type ?? att.contentType ?? "";
+    if (type) return type.startsWith("image/") || type.startsWith("video/");
+    return MEDIA_EXT_RE.test(att.filename ?? url);
+};
+
+const isDiscordMediaEmbed = (embed) => {
+    if (!embed) return false;
+    const url = embed.image?.url ?? embed.video?.url ?? embed.thumbnail?.url ?? embed.url ?? "";
+    return (embed.type === "image" || embed.type === "video" || embed.type === "gifv")
+        && DISCORD_HOST_RE.test(url);
+};
+
+const hasDiscordMedia = (msg) => {
+    if (!msg) return false;
+    try {
+        if (msg.attachments?.some?.(isDiscordMedia)) return true;
+        if (msg.embeds?.some?.(isDiscordMediaEmbed)) return true;
+    } catch (e) {}
+    return false;
+};
+
 // ---------- Filtering logic ----------
 
 const isFilteredUser = (id) => {
@@ -59,6 +90,10 @@ const isFilteredUser = (id) => {
 // Message is hidden completely (same logic as the original plugin)
 const shouldHide = (msg) => {
     if (!msg) return false;
+
+    // Messages with Discord images/videos are kept visible when the option is on
+    if (storage.showAttachments && hasDiscordMedia(msg)) return false;
+
     if (isFilteredUser(msg.author?.id)) return true;
 
     // "Convert" has priority over "remove"
@@ -234,28 +269,6 @@ const scheduleChannelSweep = () => {
     }, CHANNEL_SWEEP_DELAY_MS);
 };
 
-// ---------- TEMP DIAGNOSTICS: which rows are rendered for filtered / blocked content ----------
-
-let rowDebugCount = 0;
-const debugRenderRow = (data) => {
-    if (rowDebugCount >= 10) return;
-    try {
-        const m = data.message;
-        const filtered = isFilteredUser(m?.author?.id);
-        const hasRevealed = data.revealed !== undefined;
-        const textLooksBlocked = typeof data.text === "string" && /block|ignor/i.test(data.text);
-        if (!filtered && !hasRevealed && !textLooksBlocked) return;
-
-        rowDebugCount++;
-        const text = typeof data.text === "string" ? data.text.slice(0, 60) : typeof data.text;
-        console.log(
-            `[${pluginName}][ROWS] rowType=${data.rowType} type=${data.type} filtered=${filtered}` +
-            ` hasMessage=${!!m} revealed=${data.revealed} text=${text}` +
-            ` keys=${Object.keys(data).slice(0, 25).join(",")}`
-        );
-    } catch (e) {}
-};
-
 // ---------- Patches ----------
 
 let patches = [];
@@ -297,7 +310,6 @@ const startPlugin = () => {
         const patch2 = before("generate", RowManager.prototype, ([data]) => {
             try {
                 if (!data) return;
-                debugRenderRow(data);
 
                 if (shouldHide(data.message)) {
                     data.renderContentOnly = true;
@@ -333,6 +345,7 @@ export default {
         storage.ignored ??= true;
         storage.removeReplies ??= true;
         storage.convertReplies ??= false;
+        storage.showAttachments ??= false;
 
         // Dispatch dummy messages
         for (let type of ["MESSAGE_CREATE", "MESSAGE_UPDATE", "LOAD_MESSAGES", "LOAD_MESSAGES_SUCCESS"]) {
