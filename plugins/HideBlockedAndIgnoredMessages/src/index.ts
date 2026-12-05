@@ -311,6 +311,20 @@ const startPlugin = () => {
             try {
                 if (!data) return;
 
+                // Discord renders its own "ignored/blocked message" placeholder (rowType 2)
+                // for filtered authors. For messages we keep visible, reveal it automatically.
+                if (
+                    storage.showAttachments &&
+                    data.rowType === 2 &&
+                    isFilteredUser(data.message?.author?.id) &&
+                    hasDiscordMedia(data.message)
+                ) {
+                    data.revealed = true;
+                    trySet(data.message, "blocked", false);
+                    trySet(data.message, "ignored", false);
+                    return;
+                }
+
                 if (shouldHide(data.message)) {
                     data.renderContentOnly = true;
                     data.message.content = null;
