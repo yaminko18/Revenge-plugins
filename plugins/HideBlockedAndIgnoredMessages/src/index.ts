@@ -1,14 +1,11 @@
 import { FluxDispatcher } from "@vendetta/metro/common";
 import { before } from "@vendetta/patcher";
 import { findByProps, findByName, findByStoreName } from "@vendetta/metro";
-import { logger } from "@vendetta";
 import { storage } from "@vendetta/plugin";
 import Settings from "./settings";
 
 const RowManager = findByName("RowManager");
 const { isBlocked, isIgnored } = findByProps("isBlocked", "isIgnored");
-
-const pluginName = "HideBlockedAndIgnoredMessages";
 
 // Discord message types
 const MESSAGE_TYPE_DEFAULT = 0;
@@ -185,7 +182,6 @@ const convertedCopy = (msg) => {
             : Object.assign(Object.create(Object.getPrototypeOf(msg)), msg);
         convertToNormalMessage(copy);
     } catch (e) {
-        logger.error(`[${pluginName}] copy failed:`, e);
         return msg;
     }
 
@@ -203,10 +199,7 @@ let sweepTimer = null;
 // Goes through cached messages of the open channel:
 // - replies to filtered users get a real change, so their rows are rendered again
 // - filtered standalone messages already in the store are rendered again (and hidden by the render patch)
-const sweepMessages = (reason) => {
-    let info = "";
-    let converted = 0;
-    let hidden = 0;
+const sweepMessages = () => {
     try {
         const MessageStore = findByStoreName("MessageStore");
         const SelectedChannelStore = findByStoreName("SelectedChannelStore");
@@ -215,16 +208,7 @@ const sweepMessages = (reason) => {
         const collection = channelId ? MessageStore?.getMessages?.(channelId) : null;
         const messages = collection?.toArray?.() ?? collection?._array ?? [];
 
-        let replies = 0;
-        let resolved = 0;
-        let viaDropped = 0;
         for (const msg of messages) {
-            if (msg.type === MESSAGE_TYPE_REPLY) {
-                replies++;
-                if (getRefAuthorId(msg)) resolved++;
-                else if (droppedIds.has(getRefId(msg))) viaDropped++;
-            }
-
             if (shouldConvert(msg)) {
                 FluxDispatcher.dispatch({
                     type: "MESSAGE_UPDATE",
@@ -237,7 +221,6 @@ const sweepMessages = (reason) => {
                     },
                     __hbiRefresh: true, // our dispatch patch lets this one through untouched
                 });
-                converted++;
             } else if (shouldHide(msg)) {
                 rememberDropped(msg);
                 FluxDispatcher.dispatch({
@@ -245,34 +228,22 @@ const sweepMessages = (reason) => {
                     message: { id: msg.id, channel_id: channelId },
                     __hbiRefresh: true, // our dispatch patch lets this one through untouched
                 });
-                hidden++;
             }
         }
-
-        info = `channel=${!!channelId} store=${!!MessageStore} msgs=${messages.length} replies=${replies} resolved=${resolved} viaDropped=${viaDropped} dropped=${droppedIds.size} converted=${converted} hidden=${hidden}`;
-    } catch (err) {
-        info = `ERROR ${err?.message ?? err}`;
-        logger.error(`[${pluginName}] Sweep (${reason}) failed:`, err);
-    }
-
-    // Startup always reports, later sweeps only when they changed something
-    if (reason === "startup" || converted + hidden > 0) {
-        console.log(`[${pluginName}] Sweep (${reason}): ${info}`);
-    }
+    } catch (e) {}
 };
 
 const scheduleChannelSweep = () => {
     if (sweepTimer) clearTimeout(sweepTimer);
     sweepTimer = setTimeout(() => {
         sweepTimer = null;
-        sweepMessages("channel");
+        sweepMessages();
     }, CHANNEL_SWEEP_DELAY_MS);
 };
 
 // ---------- Patches ----------
 
 let patches = [];
-let debugRows = 0;
 
 const startPlugin = () => {
     try {
@@ -302,9 +273,7 @@ const startPlugin = () => {
                         convertToNormalMessage(event.message);
                     }
                 }
-            } catch (err) {
-                logger.error(`[${pluginName}] dispatch patch error:`, err);
-            }
+            } catch (e) {}
         });
         patches.push(patch1);
 
@@ -312,23 +281,13 @@ const startPlugin = () => {
             try {
                 if (!data) return;
 
-                // Discord renders its own "ignored/blocked message" placeholder (rowType 2)
+                // Discord renders its own "ignored/blocked message" placeholder
                 // for filtered authors. For messages we keep visible, reveal it automatically.
                 if (
                     storage.showAttachments &&
                     isFilteredUser(data.message?.author?.id) &&
                     hasDiscordMedia(data.message)
                 ) {
-                    if (debugRows < 5) {
-                        debugRows++;
-                        try {
-                            console.log(
-                                `[${pluginName}] media row: rowType=${data.rowType} keys=${Object.keys(data).join(",")} ` +
-                                `msgKeys=${Object.keys(data.message).join(",")} ` +
-                                `blocked=${data.message.blocked} ignored=${data.message.ignored} revealed=${data.revealed} text=${data.text}`
-                            );
-                        } catch (e) {}
-                    }
                     data.revealed = true;
                     data.isBlocked = false;
                     data.isIgnored = false;
@@ -353,22 +312,14 @@ const startPlugin = () => {
                 } else if (shouldConvert(data.message)) {
                     data.message = convertedCopy(data.message);
                 }
-            } catch (err) {
-                logger.error(`[${pluginName}] render patch error:`, err);
-            }
+            } catch (e) {}
         });
         patches.push(patch2);
-
-        logger.log(`${pluginName} loaded.`);
-    } catch (err) {
-        logger.error(`[${pluginName} Error]`, err);
-    }
+    } catch (e) {}
 };
 
 export default {
     onLoad: () => {
-        logger.log(`Loading ${pluginName}...`);
-
         storage.blocked ??= true;
         storage.ignored ??= true;
         storage.removeReplies ??= true;
@@ -377,7 +328,6 @@ export default {
 
         // Dispatch dummy messages
         for (let type of ["MESSAGE_CREATE", "MESSAGE_UPDATE", "LOAD_MESSAGES", "LOAD_MESSAGES_SUCCESS"]) {
-            logger.log(`Dispatching ${type} to enable handler.`);
             FluxDispatcher.dispatch({
                 type,
                 message: constructMessage("PLACEHOLDER", { id: "0" }),
@@ -390,12 +340,11 @@ export default {
         // One-time check shortly after start
         refreshTimer = setTimeout(() => {
             refreshTimer = null;
-            sweepMessages("startup");
+            sweepMessages();
         }, REFRESH_DELAY_MS);
     },
 
     onUnload: () => {
-        logger.log(`Unloading ${pluginName}...`);
         if (refreshTimer) {
             clearTimeout(refreshTimer);
             refreshTimer = null;
@@ -406,7 +355,6 @@ export default {
         }
         for (let unpatch of patches) unpatch();
         patches = [];
-        logger.log(`${pluginName} unloaded.`);
     },
 
     settings: Settings,
