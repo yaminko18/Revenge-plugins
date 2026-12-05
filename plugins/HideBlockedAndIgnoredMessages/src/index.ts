@@ -272,6 +272,7 @@ const scheduleChannelSweep = () => {
 // ---------- Patches ----------
 
 let patches = [];
+let debugRows = 0;
 
 const startPlugin = () => {
     try {
@@ -315,11 +316,24 @@ const startPlugin = () => {
                 // for filtered authors. For messages we keep visible, reveal it automatically.
                 if (
                     storage.showAttachments &&
-                    data.rowType === 2 &&
                     isFilteredUser(data.message?.author?.id) &&
                     hasDiscordMedia(data.message)
                 ) {
+                    if (debugRows < 5) {
+                        debugRows++;
+                        try {
+                            console.log(
+                                `[${pluginName}] media row: rowType=${data.rowType} keys=${Object.keys(data).join(",")} ` +
+                                `msgKeys=${Object.keys(data.message).join(",")} ` +
+                                `blocked=${data.message.blocked} ignored=${data.message.ignored} revealed=${data.revealed} text=${data.text}`
+                            );
+                        } catch (e) {}
+                    }
                     data.revealed = true;
+                    data.isBlocked = false;
+                    data.isIgnored = false;
+                    data.blocked = false;
+                    data.ignored = false;
                     trySet(data.message, "blocked", false);
                     trySet(data.message, "ignored", false);
                     return;
