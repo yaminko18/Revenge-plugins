@@ -20,8 +20,16 @@ const makeAtt = (msgId, d) => ({
   size: 0,
 });
 
+// Builds a fake image embed (the same shape Discord uses for a linked image: type "image" + thumbnail)
+const makeImageEmbed = (msgId, link, d, rev = 0) => ({
+  id: MARK + msgId + (rev ? "-" + rev : ""),
+  type: "image",
+  url: link,
+  thumbnail: { url: d.url, proxy_url: d.url, width: d.w || 640, height: d.h || 640 },
+});
+
 // Builds a fake video embed (with thumbnail) so Discord shows a preview image with the video
-const makeEmbed = (msgId, link, d, rev = 0) => ({
+const makeEmbed = (msgId, link, d, rev = 0) => d.image ? makeImageEmbed(msgId, link, d, rev) : ({
   id: MARK + msgId + (rev ? "-" + rev : ""),
   type: "video",
   url: link,
@@ -35,7 +43,7 @@ const linkKey = (u) =>
   String(u ?? "").replace(/[?#].*$/, "").replace(/\/+$/, "").split("/").slice(-2).join("/").toLowerCase();
 
 function videoFields(msgId, link, d, atts, embs) {
-  if (EMBED_MODE && d.thumb) {
+  if ((EMBED_MODE || d.image) && d.thumb) {
     // Discord's own link preview for the same post (usually a thumbnail only, not playable) is replaced by our embed
     const key = linkKey(link);
     const mine = (e) => String(e?.id ?? "").startsWith(MARK);
@@ -67,7 +75,7 @@ function detect(content) {
 // Second update for a live-updated message: same embed under a new id, so the client rebuilds it
 // (an embed added after the message was rendered can stay a plain image; one present at first render is playable)
 function refreshEmbed(id, cid, link, d) {
-  if (!EMBED_MODE || !d.thumb || !EMBED_REFRESH_MS) return;
+  if ((!EMBED_MODE && !d.image) || !d.thumb || !EMBED_REFRESH_MS) return;
   setTimeout(() => {
     try {
       const cur = MessageStore?.getMessage?.(cid, id);

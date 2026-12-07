@@ -684,29 +684,6 @@ async function fbTahoe(html, id) {
   return await r.text();
 }
 
-// Debug: when nothing was found, log what the page we received looks like (compare with what yt-dlp gets)
-function fbPageSummary(html, id) {
-  try {
-    const title = html.match(/<title[^>]*>([^<]{0,120})/i)?.[1]?.trim() ?? null;
-    let blocks = 0, withKeys = 0, parsed = 0, m;
-    const re = /data-sjs[^>]*>(\{[\s\S]*?\})<\/script>/g;
-    while ((m = re.exec(html))) {
-      blocks++;
-      if (!FB_RELAY_FILTER.test(m[1])) continue;
-      withKeys++;
-      try { JSON.parse(m[1]); parsed++; } catch {}
-    }
-    const keys = new Map();
-    const kr = /"([A-Za-z_]*(?:playable|browser_native|progressive|dash_manifest|hls_playlist|thumbnail|short_form_video|playback_video|videoDelivery)[A-Za-z_]*)"\s*:/g;
-    let k;
-    while ((k = kr.exec(html))) keys.set(k[1], (keys.get(k[1]) || 0) + 1);
-    const idCount = id ? html.split('"' + id + '"').length - 1 : 0;
-    log("rvp: FB PAGE SUMMARY: title=" + JSON.stringify(title) + ", size=" + html.length + " B, data-sjs blocks=" + blocks +
-      ", blocks with video keys=" + withKeys + " (parsed OK: " + parsed + "), ID occurrences=" + idCount + ", login wall=" + LOGIN_RE.test(html));
-    log("rvp: FB PAGE SUMMARY keys:", keys.size ? JSON.stringify([...keys].slice(0, 25)) : "none");
-  } catch (e) { log("rvp: FB page summary failed:", e?.message ?? e); }
-}
-
 async function resolveFB(url) {
   const first = normFB(url);
   let html = "", final = first, id = null, loginWall = false, pageThumb = null, out = null;
@@ -775,7 +752,6 @@ async function resolveFB(url) {
       } catch (e) { log("rvp: FB alternative failed:", u, e?.message ?? e); }
     }
   }
-  fbPageSummary(html, id);
   throw new Error(loginWall ? "FB: login required" : "FB: no progressive or DASH video");
 }
 
@@ -846,6 +822,7 @@ async function resolveIG(url) {
 
   // 1) main post page: find exactly the media with this shortcode (not "related" videos on the page)
   let notVideo = false;
+  let ogFallback = null;   // og:image of the page (square crop) - only used if nothing better is found
   try {
     const r = await fetch(`https://www.instagram.com/p/${code}`, { headers: HDRS });
     log("rvp: IG 1) post page: status=" + r.status + ", final URL=" + r.url + ", login redirect=" + isLoginRedirect(r.url));
@@ -853,13 +830,22 @@ async function resolveIG(url) {
       const html = await r.text();
       const media = findIGMedia(html, code);
       log("rvp: IG 1) media object with this shortcode: " + (media ? "found" : "NOT FOUND") + ", size=" + html.length + " B");
+      if (!media) ogFallback = ogImage(html);
       if (media) {
         const v = igVideoOf(media);
         if (v) {
           const hit = fromVersions(v.video_versions, { w: v.original_width, h: v.original_height }, igThumb(v) || igThumb(media) || ogImage(html));
           if (hit) return hit;
         } else {
-          notVideo = true; // the post is an image
+          // the post is an image -> return it as an image result (index.js shows it as an image embed)
+          const img = igThumb(media) || (media.carousel_media ?? []).map(igThumb).find(Boolean) || ogImage(html);
+          if (img) {
+            const w = media.original_width || media.carousel_media?.[0]?.original_width || 0;
+            const h = media.original_height || media.carousel_media?.[0]?.original_height || 0;
+            log("rvp: IG post is an image:", img, w + "x" + h);
+            return { url: img, w, h, thumb: img, image: true };
+          }
+          notVideo = true;
         }
       } else if (/\/(?:reels?|tv)\//.test(u)) {
         // structure not found, but reel/tv is always a video
@@ -893,6 +879,11 @@ async function resolveIG(url) {
       const thumb = tm ? tm[1].replace(/\\+$/, "").replace(/\\+u0026/g, "&").replace(/\\+\//g, "/") : null;
       return { url: v, w, h, thumb: thumb || ogImage(html) };
     } catch (e) { log("IG embed failed", e); }
+  }
+
+  if (ogFallback && !/\/(?:reels?|tv)\//.test(u)) {
+    log("rvp: IG no video found -> using og:image as an image:", ogFallback);
+    return { url: ogFallback, w: 0, h: 0, thumb: ogFallback, image: true, note: "og:image fallback" };
   }
 
   // 3) web API (yt-dlp uses it only when logged in – without a sessionid it returns a login page)
@@ -1096,7 +1087,7 @@ export function resolve(link, kind) {
     })
     .then(async (d) => {
       // IG: always verify dimensions from the video header; FB only when missing
-      if (kind === "ig" || !(d.w && d.h)) {
+      if (!d.image && (kind === "ig" || !(d.w && d.h))) {
         const pr = await probeDims(d.url);
         log(tag, "dimensions from video header:", pr ? pr.w + "x" + pr.h : "unknown (keeping " + d.w + "x" + d.h + ")");
         if (pr) d = { ...d, w: pr.w, h: pr.h };
