@@ -8,7 +8,8 @@
 <li>AnonymousFileNames</li>
   https://yaminko18.github.io/Revenge-plugins/AnonymousFileNames/
 <li>OverrideUserAvatars</li>
-  https://yaminko18.github.io/Revenge-plugins/OverrideUserAvatars/
+  https://yaminko18.github.io/Revenge-plugins/OverrideUserAvatars/ <li>OverrideUserNames</li>
+  https://yaminko18.github.io/Revenge-plugins/OverrideUserNames/
 <li>E2EDM</li>
   https://yaminko18.github.io/Revenge-plugins/E2EDM/
   <li>VideoEmbeds</li>
