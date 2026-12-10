@@ -1,1 +1,14 @@
-
+{
+  "name": "Override User Names",
+  "description": "Allows you to set custom display names for multiple Discord users on servers.",
+  "authors": [
+    {
+      "name": "Yaminko",
+      "id": "666"
+    }
+  ],
+  "main": "src/index.ts",
+  "vendetta": {
+    "icon": "ic_group"
+  }
+}
