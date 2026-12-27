@@ -721,6 +721,22 @@ async function resolveFB(url) {
   }
 
   if (id) {
+    // normFB() turns /reel/<ID>/ into /watch/?v=<ID>, so the reel page itself (and the permalink) has to be fetched here
+    const oembed = html.match(/oembed_video\?url=([^"&]+)/)?.[1];
+    const pages = [`https://www.facebook.com/reel/${id}/`];
+    try { if (oembed && decodeURIComponent(oembed).includes(id)) pages.push(decodeURIComponent(oembed)); } catch {}
+    for (const u of pages) {
+      try {
+        const r = await fetch(u, FB_FETCH_BROWSER);
+        const h = await r.text();
+        log("rvp: FB reel page: status=" + r.status + ", url=" + u + ", final URL=" + (r.url || u) + ", size=" + h.length +
+          " B, has hd_url=" + h.includes("browser_native_hd_url") + ", has sd_url=" + h.includes("browser_native_sd_url") +
+          ", has delivery fields=" + h.includes("videoDeliveryLegacyFields") + ", has og:video=" + h.includes('og:video"'));
+        const o = await parseFB(h, id, "reel page", pageThumb);
+        if (o) return done(o);
+      } catch (e) { log("rvp: FB reel page failed:", u, e?.message ?? e); }
+    }
+
     // yt-dlp: no video data in the page -> second request to the tahoe endpoint
     try {
       const t = await fbTahoe(html, id);
