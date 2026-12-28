@@ -3,13 +3,18 @@
 export const log = (...a) => { try { console.log(...a); } catch {} };
 
 // ---------------------------------------------------------------- config
-export const FB_RE = /https?:\/\/(?:[\w-]+\.)?(?:facebook\.com\/(?:reel\/\d+|watch[^\s<>"]*|video\.php[^\s<>"]*|share\/(?:v|r)\/[\w-]+|[^\s\/]+\/videos\/[^\s<>"]+)|fb\.watch\/[\w-]+)[^\s<>"]*/i;
-export const IG_RE = /https?:\/\/(?:www\.)?instagram\.com\/(?:[^\s\/?#]+\/)?(?:p|reels?|tv)\/[\w-]+[^\s<>"]*|https?:\/\/(?:www\.)?instagram\.com\/share\/[^\s<>"]+/i;
-
-export const TW_RE = /https?:\/\/(?:(?:www|m(?:obile)?)\.)?(?:twitter|x)\.com\/(?:(?:i\/web|[^\/\s<>"?#]+)\/status|statuses)\/\d+(?:\/(?:video|photo)\/\d+)?[^\s<>"]*/i;
 
 export const UA_DESKTOP =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+// request headers shared by the FB and IG resolvers
+export const HDRS = {
+  "User-Agent": UA_DESKTOP,
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+  "Accept-Language": "en-US,en;q=0.9",
+};
+// An error that won't go away on retry: no retry, and the failure is remembered for a long time
+export const permanent = (msg) => Object.assign(new Error(msg), { permanent: true });
+
 export const TTL = 20 * 60 * 1000; // signed URLs expire, don't cache for long
 export const NEG_TTL = 10 * 1000;  // remember a failure only briefly so it can be retried
 export const MARK = "rvp-";

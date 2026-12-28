@@ -5,7 +5,7 @@ import { Forms } from "@vendetta/ui/components";
 import { showConfirmationAlert } from "@vendetta/ui/alerts";
 import { showToast } from "@vendetta/ui/toasts";
 import { ReactNative, React } from "@vendetta/metro/common";
-import { cacheInfo, wipePluginData } from "./resolvers.js";
+import { cacheInfo, wipePluginData } from "./resolvers/common.js";
 
 const { FormSection, FormRow } = Forms;
 const { ScrollView } = ReactNative;

@@ -1,7 +1,7 @@
 // index.js – Discord hook: when a message contains a video link, attach a video (player) to it.
 // Simple flow based on the original working version: find video -> a single MESSAGE_UPDATE.
-import { log, FB_RE, IG_RE, TW_RE, MARK, EMBED_MODE, EMBED_REFRESH_MS } from "./helpers.js";
-import { resolve, cache, clearCache, loadCache } from "./resolvers.js";
+import { log, MARK, EMBED_MODE, EMBED_REFRESH_MS } from "./helpers.js";
+import { SITES, resolve, cache, clearCache, loadCache } from "./resolvers/common.js";
 import Settings from "./settings.jsx";
 
 const { patcher, metro } = vendetta;
@@ -63,12 +63,13 @@ const hasVideo = (msg) =>
     (a) => String(a.id).startsWith(MARK) || String(a.content_type ?? "").startsWith("video/")
   ) || (msg.embeds ?? []).some((e) => String(e?.id ?? "").startsWith(MARK));
 
-// Finds the first supported link (Facebook / Instagram / X) in the message text
+// Finds the first supported link in the message text (sites are tried in the order of SITES)
 function detect(content) {
-  let m;
-  if ((m = content.match(FB_RE))) return { link: m[0], kind: "fb" };
-  if ((m = content.match(IG_RE))) return { link: m[0], kind: "ig" };
-  if ((m = content.match(TW_RE))) return { link: m[0], kind: "tw" };
+  for (const { re, kind } of SITES) {
+    const m = content.match(re);
+    // cut off the spoiler marks, brackets and punctuation that follow the link in the text
+    if (m) return { link: m[0].split("||")[0].replace(/[)\]|.,!?:;'*~]+$/, ""), kind };
+  }
   return null;
 }
 
@@ -79,7 +80,7 @@ function refreshEmbed(id, cid, link, d) {
   setTimeout(() => {
     try {
       const cur = MessageStore?.getMessage?.(cid, id);
-      if (!cur) return;
+      if (!alive || !cur) return;
       const others = Array.from(cur.embeds ?? []).filter((e) => !String(e?.id ?? "").startsWith(MARK));
       log("rvp:   refresh embed for message", id);
       FluxDispatcher.dispatch({
@@ -90,9 +91,17 @@ function refreshEmbed(id, cid, link, d) {
   }, EMBED_REFRESH_MS);
 }
 
+const latest = new Map();   // message id -> newest { attachments, embeds } from Discord events
+
 // Modifies the message in the payload (cache hit) or dispatches MESSAGE_UPDATE once the video is found
 function process(msg, src = "") {
   const load = /^LOAD_MESSAGES/.test(src);
+  // while a video is being searched for, keep the newest embeds/attachments Discord sends for that message
+  const waiting = latest.get(msg?.id);
+  if (waiting) {
+    if (msg.embeds) waiting.embeds = msg.embeds;
+    if (msg.attachments) waiting.attachments = msg.attachments;
+  }
   if (!msg || typeof msg.content !== "string" || !msg.content || !msg.id) return;
   if (hasVideo(msg)) return;
   const found = detect(msg.content);
@@ -114,13 +123,20 @@ function process(msg, src = "") {
   const baseEmbeds = msg.embeds ?? [];
   const channel_id = msg.channel_id;
   log("rvp:   not in cache -> looking for video");
+  if (!latest.has(msg.id)) latest.set(msg.id, { attachments: base, embeds: baseEmbeds });
   resolve(found.link, found.kind).then((d) => {
-    if (!d || !channel_id) { log("rvp:   message", msg.id, "stays WITHOUT video"); return; }
+    if (!d || !channel_id) { latest.delete(msg.id); log("rvp:   message", msg.id, "stays WITHOUT video"); return; }
     const go = () => {
+      if (!alive) return;
+      // Discord may have changed the message while we were searching, so use its current state
+      const cur = MessageStore?.getMessage?.(channel_id, msg.id);
+      if (cur && (hasVideo(cur) || detect(cur.content ?? "")?.link !== found.link)) return;
+      const { attachments: atts, embeds: embs } = latest.get(msg.id) ?? { attachments: base, embeds: baseEmbeds };
+      latest.delete(msg.id);
       log("rvp:   MESSAGE_UPDATE for message", msg.id, "| video URL:", d.url, "| dimensions:", d.w + "x" + d.h);
       FluxDispatcher.dispatch({
         type: "MESSAGE_UPDATE",
-        message: { id: msg.id, channel_id, ...videoFields(msg.id, found.link, d, base, baseEmbeds) },
+        message: { id: msg.id, channel_id, ...videoFields(msg.id, found.link, d, atts, embs) },
       });
       refreshEmbed(msg.id, channel_id, found.link, d);
     };
@@ -158,6 +174,7 @@ const attachSoon = (id, cid, link, d) =>
 
 // Adds the video to a message if it is in the store, has no video yet and still contains the same link. One dispatch.
 function attach(id, channel_id, link, d) {
+  if (!alive) return;
   const cur = MessageStore?.getMessage?.(channel_id, id);
   if (!cur) { log("rvp:   scan: message", id, "is no longer in the store, skipping"); return; }
   if (hasVideo(cur)) return;   // already has a player
@@ -205,7 +222,7 @@ function scanChannel(channelId) {
 
 // ---- PROBE (temporary): finds out which components render a message row, so the video
 // could be added at render time. We'll remove it once we know.
-const PROBE = true;
+const PROBE = false;
 function probeUI() {
   const t = (f) => { try { return f(); } catch (e) { return "error: " + (e?.message ?? e); } };
   const show = (name, m) => {
@@ -227,9 +244,11 @@ function probeUI() {
 }
 
 let unpatch;
+let alive = false;   // false after unload: late results must not touch messages
 export default {
   settings: Settings,
   onLoad() {
+    alive = true;
     if (PROBE) setTimeout(probeUI, 3000);
     log("rvp: plugin loaded");
     loadCache();   // videos found in previous runs, saved in storage
@@ -262,6 +281,8 @@ export default {
     });
   },
   onUnload() {
+    alive = false;
+    latest.clear();
     unpatch?.();
     clearCache();
   },
