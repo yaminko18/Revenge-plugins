@@ -668,6 +668,7 @@ async function resolveFB(url) {
     const oembed = html.match(/oembed_video\?url=([^"&]+)/)?.[1];
     const pages = [`https://www.facebook.com/reel/${id}/`];
     try { if (oembed && decodeURIComponent(oembed).includes(id)) pages.push(decodeURIComponent(oembed)); } catch {}
+    let ogOut = null;   // video from the og:video tag (usually SD): used only when nothing else finds one
     for (const u of pages) {
       try {
         const r = await fetch(u, FB_FETCH_BROWSER);
@@ -677,11 +678,11 @@ async function resolveFB(url) {
           ", has delivery fields=" + h.includes("videoDeliveryLegacyFields") + ", has og:video=" + h.includes('og:video"'));
         const o = await parseFB(h, id, "reel page", pageThumb);
         if (o) return done(o);
-        // no player data in the page: use the video from the og:video meta tag, if it is a video file
+        // no player data in the page: remember the video from the og:video meta tag, if it is a video file
         const og = h.match(/<meta[^>]+property="og:video(?::secure_url|:url)?"[^>]+content="([^"]+)"/)?.[1]?.replace(/&amp;/g, "&");
         log("rvp: FB og:video:", og ?? "none", "| in page: mp4=" + h.includes(".mp4") + ", dash_manifest=" + h.includes("dash_manifest") + ", base_url=" + h.includes('"base_url"'));
         const ogSize = (k) => +(h.match(new RegExp('<meta[^>]+property="og:video:' + k + '"[^>]+content="(\\d+)"'))?.[1] ?? 0);
-        if (og && /^https:\/\/[^?]+\.mp4(\?|$)/.test(og)) return done({ url: og, w: ogSize("width"), h: ogSize("height"), thumb: pageThumb });
+        if (og && /^https:\/\/[^?]+\.mp4(\?|$)/.test(og)) ogOut ??= { url: og, w: ogSize("width"), h: ogSize("height"), thumb: pageThumb };
       } catch (e) { log("rvp: FB reel page failed:", u, e?.message ?? e); }
     }
 
@@ -715,6 +716,7 @@ async function resolveFB(url) {
         if (o) return done(o);
       } catch (e) { log("rvp: FB alternative failed:", u, e?.message ?? e); }
     }
+    if (ogOut) { log("rvp: FB using og:video (no other source found)"); return done(ogOut); }
   }
   throw new Error(loginWall ? "FB: login required" : "FB: no progressive or DASH video");
 }
