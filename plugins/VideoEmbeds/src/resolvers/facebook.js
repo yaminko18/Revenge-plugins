@@ -659,7 +659,8 @@ async function resolveFB(url) {
     log("rvp: FB share link -> video ID:", sid ?? "none");
     if (sid) return await resolveFB(`https://www.facebook.com/reel/${sid}/`);
     // without a video ID it's an ordinary page/post – we don't look for a video there
-    if (!loginWall) throw permanent("FB: link is not a video (page or post)");
+    // share/v/ and share/r/ always point to a video, so there a missing ID is only a temporary failure
+    if (!loginWall && !/\/share\/[vr]\//.test(link)) throw permanent("FB: link is not a video (page or post)");
   }
 
   if (id) {
@@ -676,6 +677,11 @@ async function resolveFB(url) {
           ", has delivery fields=" + h.includes("videoDeliveryLegacyFields") + ", has og:video=" + h.includes('og:video"'));
         const o = await parseFB(h, id, "reel page", pageThumb);
         if (o) return done(o);
+        // no player data in the page: use the video from the og:video meta tag, if it is a video file
+        const og = h.match(/<meta[^>]+property="og:video(?::secure_url|:url)?"[^>]+content="([^"]+)"/)?.[1]?.replace(/&amp;/g, "&");
+        log("rvp: FB og:video:", og ?? "none", "| in page: mp4=" + h.includes(".mp4") + ", dash_manifest=" + h.includes("dash_manifest") + ", base_url=" + h.includes('"base_url"'));
+        const ogSize = (k) => +(h.match(new RegExp('<meta[^>]+property="og:video:' + k + '"[^>]+content="(\\d+)"'))?.[1] ?? 0);
+        if (og && /^https:\/\/[^?]+\.mp4(\?|$)/.test(og)) return done({ url: og, w: ogSize("width"), h: ogSize("height"), thumb: pageThumb });
       } catch (e) { log("rvp: FB reel page failed:", u, e?.message ?? e); }
     }
 
